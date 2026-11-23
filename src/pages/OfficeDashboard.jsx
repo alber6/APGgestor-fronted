@@ -13,6 +13,7 @@ import {
   addJobDocument,
   addJobPartida,
   generateJobDocs,
+  generateDeclaracionDoc,
   generateMemoriaPDF
 } from '../services/api';
 import CustomerForm from '../components/CustomerForm';
@@ -47,6 +48,7 @@ const OfficeDashboard = () => {
   const [busqueda, setBusqueda] = useState('');
   const [descargandoWord, setDescargandoWord] = useState(null);
   const [descargandoMemoria, setDescargandoMemoria] = useState(null);
+  const [descargandoDeclaracion, setDescargandoDeclaracion] = useState(null);
 
   // Modal Detalle / Edición Obra
   const [modalObra, setModalObra] = useState({ abierto: false, datos: null });
@@ -186,6 +188,30 @@ const OfficeDashboard = () => {
       console.error('Error al generar la Memoria PDF:', err);
       alert('❌ Error al generar y descargar la Memoria Técnica PDF.');
       setDescargandoMemoria(null);
+    }
+  };
+
+  // =========================================================================
+  // 📋 DESCARGA DECLARACIÓN RESPONSABLE (WORD / .docx)
+  // =========================================================================
+  const handleGenerarDeclaracion = async (jobId, idTrabajo) => {
+    try {
+      setDescargandoDeclaracion(jobId);
+      const response = await generateDeclaracionDoc(jobId);
+
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Declaracion_${idTrabajo || jobId}.docx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setDescargandoDeclaracion(null);
+    } catch (err) {
+      console.error('Error al generar la Declaración Word:', err);
+      alert('❌ Error al generar y descargar la Declaración Word de la obra.');
+      setDescargandoDeclaracion(null);
     }
   };
 
@@ -604,6 +630,35 @@ const OfficeDashboard = () => {
                           {descargandoMemoria === trabajo._id ? '⏳ Generando PDF...' : '📑 Generar Memoria (PDF)'}
                         </button>
 
+                        {/* BOTÓN 3: GENERAR DECLARACIÓN RESPONSABLE (WORD) */}
+                        <button
+                          id={`btn-declaracion-${trabajo._id}`}
+                          onClick={() => handleGenerarDeclaracion(trabajo._id, trabajo.id_trabajo)}
+                          disabled={descargandoDeclaracion === trabajo._id || descargandoWord === trabajo._id || descargandoMemoria === trabajo._id}
+                          className="boton-formulario"
+                          style={{
+                            background: descargandoDeclaracion === trabajo._id
+                              ? 'linear-gradient(135deg, #6b7280 0%, #4b5563 100%)'
+                              : 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)',
+                            color: '#ffffff',
+                            padding: '9px 10px',
+                            fontSize: '12px',
+                            fontWeight: 'bold',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '6px',
+                            borderRadius: '6px',
+                            cursor: descargandoDeclaracion === trabajo._id ? 'not-allowed' : 'pointer',
+                            opacity: (descargandoWord === trabajo._id || descargandoMemoria === trabajo._id) ? 0.5 : 1,
+                            transition: 'all 0.2s ease',
+                            border: '2px solid #15803d'
+                          }}
+                          title="Genera y descarga la Declaración Responsable en formato Word (.docx)"
+                        >
+                          {descargandoDeclaracion === trabajo._id ? '⏳ Generando Declaración...' : '📋 Generar Declaración (Word)'}
+                        </button>
+
                       </div>
 
                       {/* ACCIONES DE OBRA (EDITAR Y ELIMINAR) */}
@@ -826,6 +881,38 @@ const OfficeDashboard = () => {
                 {descargandoMemoria === modalObra.datos._id
                   ? '⏳ Generando Memoria PDF...'
                   : '📑 Generar Memoria (PDF)'}
+              </button>
+
+              {/* BOTÓN 3: DECLARACIÓN RESPONSABLE (WORD) */}
+              <button
+                id={`modal-btn-declaracion-${modalObra.datos._id}`}
+                type="button"
+                onClick={() => handleGenerarDeclaracion(modalObra.datos._id, modalObra.datos.id_trabajo)}
+                disabled={descargandoDeclaracion === modalObra.datos._id || descargandoWord === modalObra.datos._id || descargandoMemoria === modalObra.datos._id}
+                className="boton-formulario"
+                style={{
+                  background: descargandoDeclaracion === modalObra.datos._id
+                    ? 'linear-gradient(135deg, #6b7280 0%, #4b5563 100%)'
+                    : 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)',
+                  color: '#ffffff',
+                  fontSize: '14px',
+                  fontWeight: 'bold',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  padding: '12px',
+                  borderRadius: '8px',
+                  border: '2px solid #15803d',
+                  cursor: descargandoDeclaracion === modalObra.datos._id ? 'not-allowed' : 'pointer',
+                  opacity: (descargandoWord === modalObra.datos._id || descargandoMemoria === modalObra.datos._id) ? 0.5 : 1,
+                  transition: 'all 0.25s ease'
+                }}
+                title="Declaración Responsable en formato Word editable (.docx)"
+              >
+                {descargandoDeclaracion === modalObra.datos._id
+                  ? '⏳ Generando Declaración Word...'
+                  : '📋 Generar Declaración (Word)'}
               </button>
 
             </div>
