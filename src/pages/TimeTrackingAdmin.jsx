@@ -71,18 +71,18 @@ const TimeTrackingAdmin = () => {
       .catch((err) => console.error('Error al cargar usuarios:', err));
   }, []);
 
-  // Cargar registros de fichajes con filtros
-  const cargarRegistros = async () => {
-    setCargando(true);
-    try {
-      const params = {
-        mes: mesSeleccionado
-      };
-      if (usuarioSeleccionado !== 'todos') {
-        params.usuarioId = usuarioSeleccionado;
-      }
+    // Cargar registros de fichajes con filtros
+    const cargarRegistros = async () => {
+      setCargando(true);
+      try {
+        const params = {
+          mes: mesSeleccionado
+        };
+        if (usuarioSeleccionado && usuarioSeleccionado !== 'todos') {
+          params.usuarioId = usuarioSeleccionado;
+        }
 
-      const res = await getAllTimeRecords(params);
+        const res = await getAllTimeRecords(params);
       setRegistros(res.data.registros || []);
       setResumen(res.data.resumen || null);
       setPermisosAprobados(res.data.permisosAprobados || []);
@@ -298,6 +298,14 @@ const TimeTrackingAdmin = () => {
     setModalAuditAbierto(true);
   };
 
+  const formatDuration = (decimalHours) => {
+    if (decimalHours === undefined || decimalHours === null || isNaN(decimalHours)) return '0h 00m';
+    const totalMinutes = Math.round(parseFloat(decimalHours) * 60);
+    const h = Math.floor(totalMinutes / 60);
+    const m = totalMinutes % 60;
+    return `${h}h ${m < 10 ? '0' : ''}${m}m`;
+  };
+
   const formatearHora = (date) => {
     if (!date) return '--:--';
     return new Date(date).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
@@ -423,10 +431,10 @@ const TimeTrackingAdmin = () => {
               <span className="kpi-sub">En el período seleccionado</span>
             </div>
 
-            <div className="tarjeta-kpi-horario">
+                        <div className="tarjeta-kpi-horario">
               <span className="kpi-titulo">Horas Ordinarias</span>
               <strong className="kpi-valor" style={{ color: '#0284c7' }}>
-                {resumen ? resumen.totalHorasOrdinarias.toFixed(2) : '0.00'} h
+                {formatDuration(resumen?.totalHorasOrdinarias)}
               </strong>
               <span className="kpi-sub">Jornada ordinaria (máx. 8h/día)</span>
             </div>
@@ -437,7 +445,7 @@ const TimeTrackingAdmin = () => {
                 className="kpi-valor"
                 style={{ color: (resumen?.totalHorasExtra || 0) > 0 ? '#dc2626' : '#16a34a' }}
               >
-                {resumen ? resumen.totalHorasExtra.toFixed(2) : '0.00'} h
+                {formatDuration(resumen?.totalHorasExtra)}
               </strong>
               <span className="kpi-sub">Excesos sujetos a compensación</span>
             </div>
@@ -445,7 +453,7 @@ const TimeTrackingAdmin = () => {
             <div className="tarjeta-kpi-horario">
               <span className="kpi-titulo">Tiempo Total Efectivo</span>
               <strong className="kpi-valor" style={{ color: '#0f172a' }}>
-                {resumen ? resumen.totalHorasTrabajadas.toFixed(2) : '0.00'} h
+                {formatDuration(resumen?.totalHorasTrabajadas)}
               </strong>
               <span className="kpi-sub">Horas netas computables</span>
             </div>

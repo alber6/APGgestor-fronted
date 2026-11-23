@@ -11,8 +11,9 @@ const TimeTrackerOperator = () => {
   const [cargando, setCargando] = useState(true);
   const [procesandoFichaje, setProcesandoFichaje] = useState(false);
   const [mensaje, setMensaje] = useState(null);
-  const [horaActual, setHoraActual] = useState(new Date());
+    const [horaActual, setHoraActual] = useState(new Date());
   const [gpsStatus, setGpsStatus] = useState({ disponible: false, mensaje: 'Buscando GPS...' });
+  const [horaSalidaManual, setHoraSalidaManual] = useState("18:00");
 
   // Reloj en tiempo real
   useEffect(() => {
@@ -85,8 +86,8 @@ const TimeTrackerOperator = () => {
     });
   };
 
-  // Acción de Fichar (Entrada, Pausa, Reanudar, Salida)
-  const ejecutarFichaje = async (tipoAccion, motivoPausa = '') => {
+    // Acción de Fichar (Entrada, Pausa, Reanudar, Salida)
+  const ejecutarFichaje = async (tipoAccion, hManual = null, fManual = null) => {
     if (procesandoFichaje) return;
     setProcesandoFichaje(true);
     setMensaje(null);
@@ -97,8 +98,14 @@ const TimeTrackerOperator = () => {
       const payload = {
         tipo: tipoAccion,
         geolocalizacion: coords || { capturada: false, direccionAprox: 'Sin GPS directo' },
-        observaciones: motivoPausa || ''
+        observaciones: hManual ? 'Cierre de jornada anterior olvidado (Ajuste manual)' : ''
       };
+
+      // Si es un cierre de día anterior
+      if (hManual && fManual) {
+        payload.horaManual = hManual;
+        payload.fechaManual = fManual;
+      }
 
       const res = await punchTimeRecord(payload);
 
@@ -133,9 +140,15 @@ const TimeTrackerOperator = () => {
     return new Date(fecha).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
   };
 
-  const horas = Math.floor(minutosHoy / 60);
-  const minutos = minutosHoy % 60;
-  const tiempoFormateado = `${horas}h ${minutos < 10 ? '0' : ''}${minutos}m`;
+    const formatDuration = (decimalHours) => {
+    if (!decimalHours || isNaN(decimalHours)) return '0h 00m';
+    const totalMinutes = Math.round(parseFloat(decimalHours) * 60);
+    const h = Math.floor(totalMinutes / 60);
+    const m = totalMinutes % 60;
+    return `${h}h ${m < 10 ? '0' : ''}${m}m`;
+  };
+
+  const tiempoFormateado = formatDuration(minutosHoy / 60);
 
   return (
     <div className="tarjeta-intratime">
@@ -169,9 +182,14 @@ const TimeTrackerOperator = () => {
               <span className="punto-pulso amarillo"></span> EN PAUSA (Desde {formatearHora(ultimoRegistro?.timestamp)})
             </span>
           )}
-          {estadoActual === 'FUERA' && (
+                    {estadoActual === 'FUERA' && (
             <span className="badge-estado badge-fuera">
               <span className="punto-pulso gris"></span> FUERA DE JORNADA
+            </span>
+          )}
+          {estadoActual === 'PENDIENTE_CIERRE_ANTERIOR' && (
+            <span className="badge-estado badge-pausa">
+              <span className="punto-pulso amarillo"></span> JORNADA PENDIENTE DE CIERRE
             </span>
           )}
           {estadoActual === 'VACACIONES' && (
@@ -186,6 +204,37 @@ const TimeTrackerOperator = () => {
           <strong>{tiempoFormateado}</strong>
         </div>
       </div>
+
+      {/* AVISO DE JORNADA ABIERTA DÍA ANTERIOR */}
+      {estadoActual === 'PENDIENTE_CIERRE_ANTERIOR' && (
+        <div className="alerta-intratime error" style={{ flexDirection: 'column', gap: '15px', alignItems: 'center', textAlign: 'center' }}>
+          <div>
+            <strong>⚠️ ATENCIÓN: JORNADA SIN CERRAR</strong>
+            <p style={{ margin: '5px 0' }}>No registraste la salida el día <strong>{ultimoRegistro?.fecha}</strong>. Debes cerrarla antes de poder fichar hoy.</p>
+          </div>
+          
+          <div className="cierre-manual-contenedor" style={{ background: 'rgba(255,255,255,0.2)', padding: '15px', borderRadius: '8px', width: '100%' }}>
+            <label style={{ display: 'block', marginBottom: '10px' }}>Indica tu hora de salida real del día {ultimoRegistro?.fecha}:</label>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+              <input 
+                type="time" 
+                className="input-time-atrasado"
+                value={horaSalidaManual}
+                onChange={(e) => setHoraSalidaManual(e.target.value)}
+                style={{ padding: '8px', borderRadius: '4px', border: 'none' }}
+              />
+              <button 
+                onClick={() => ejecutarFichaje('SALIDA', horaSalidaManual, ultimoRegistro?.fecha)}
+                disabled={procesandoFichaje}
+                className="boton-intratime-pequeno"
+                style={{ background: '#ef4444', color: 'white', border: 'none', padding: '8px 15px', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer' }}
+              >
+                Cerrar y Sincronizar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* AVISO INTELIGENTE DE VACACIONES / PERMISO AUTORIZADO */}
       {permisoHoy && (
@@ -213,63 +262,65 @@ const TimeTrackerOperator = () => {
         </div>
       )}
 
-      {/* LOS 3 BOTONES CLAROS Y ERGONÓMICOS TIPO INTRATIME */}
-      <div className="intratime-botones-grid">
-        
-        {/* 1. BOTÓN ENTRADA */}
-        <button
-          onClick={() => ejecutarFichaje('ENTRADA')}
-          disabled={procesandoFichaje || estadoActual === 'TRABAJANDO'}
-          className={`boton-intratime boton-entrada ${estadoActual === 'TRABAJANDO' ? 'deshabilitado' : ''}`}
-        >
-          <div className="icono-boton-intratime">🟢</div>
-          <div className="texto-boton-intratime">
-            <strong>ENTRADA</strong>
-            <small>{estadoActual === 'TRABAJANDO' ? 'Jornada en curso' : 'Iniciar Jornada'}</small>
-          </div>
-        </button>
-
-        {/* 2. BOTÓN PAUSA / REANUDAR */}
-        {estadoActual === 'EN_PAUSA' ? (
+            {/* LOS 3 BOTONES CLAROS Y ERGONÓMICOS TIPO INTRATIME */}
+      {estadoActual !== 'PENDIENTE_CIERRE_ANTERIOR' && (
+        <div className="intratime-botones-grid">
+          
+          {/* 1. BOTÓN ENTRADA */}
           <button
-            onClick={() => ejecutarFichaje('PAUSA_FIN')}
-            disabled={procesandoFichaje}
-            className="boton-intratime boton-reanudar"
+            onClick={() => ejecutarFichaje('ENTRADA')}
+            disabled={procesandoFichaje || estadoActual === 'TRABAJANDO'}
+            className={`boton-intratime boton-entrada ${estadoActual === 'TRABAJANDO' ? 'deshabilitado' : ''}`}
           >
-            <div className="icono-boton-intratime">▶️</div>
+            <div className="icono-boton-intratime">🟢</div>
             <div className="texto-boton-intratime">
-              <strong>REANUDAR</strong>
-              <small>Volver al Trabajo</small>
+              <strong>ENTRADA</strong>
+              <small>{estadoActual === 'TRABAJANDO' ? 'Jornada en curso' : 'Iniciar Jornada'}</small>
             </div>
           </button>
-        ) : (
+
+          {/* 2. BOTÓN PAUSA / REANUDAR */}
+          {estadoActual === 'EN_PAUSA' ? (
+            <button
+              onClick={() => ejecutarFichaje('PAUSA_FIN')}
+              disabled={procesandoFichaje}
+              className="boton-intratime boton-reanudar"
+            >
+              <div className="icono-boton-intratime">▶️</div>
+              <div className="texto-boton-intratime">
+                <strong>REANUDAR</strong>
+                <small>Volver al Trabajo</small>
+              </div>
+            </button>
+          ) : (
+            <button
+              onClick={() => ejecutarFichaje('PAUSA_INICIO')}
+              disabled={procesandoFichaje || estadoActual === 'FUERA'}
+              className={`boton-intratime boton-pausa ${estadoActual === 'FUERA' ? 'deshabilitado' : ''}`}
+            >
+              <div className="icono-boton-intratime">⏸️</div>
+              <div className="texto-boton-intratime">
+                <strong>PAUSA</strong>
+                <small>{estadoActual === 'FUERA' ? 'Requiere Entrada' : 'Descanso / Comida'}</small>
+              </div>
+            </button>
+          )}
+
+          {/* 3. BOTÓN SALIDA */}
           <button
-            onClick={() => ejecutarFichaje('PAUSA_INICIO')}
+            onClick={() => ejecutarFichaje('SALIDA')}
             disabled={procesandoFichaje || estadoActual === 'FUERA'}
-            className={`boton-intratime boton-pausa ${estadoActual === 'FUERA' ? 'deshabilitado' : ''}`}
+            className={`boton-intratime boton-salida ${estadoActual === 'FUERA' ? 'deshabilitado' : ''}`}
           >
-            <div className="icono-boton-intratime">⏸️</div>
+            <div className="icono-boton-intratime">🔴</div>
             <div className="texto-boton-intratime">
-              <strong>PAUSA</strong>
-              <small>{estadoActual === 'FUERA' ? 'Requiere Entrada' : 'Descanso / Comida'}</small>
+              <strong>SALIDA</strong>
+              <small>{estadoActual === 'FUERA' ? 'Jornada cerrada' : 'Fin de Jornada'}</small>
             </div>
           </button>
-        )}
 
-        {/* 3. BOTÓN SALIDA */}
-        <button
-          onClick={() => ejecutarFichaje('SALIDA')}
-          disabled={procesandoFichaje || estadoActual === 'FUERA'}
-          className={`boton-intratime boton-salida ${estadoActual === 'FUERA' ? 'deshabilitado' : ''}`}
-        >
-          <div className="icono-boton-intratime">🔴</div>
-          <div className="texto-boton-intratime">
-            <strong>SALIDA</strong>
-            <small>{estadoActual === 'FUERA' ? 'Jornada cerrada' : 'Fin de Jornada'}</small>
-          </div>
-        </button>
-
-      </div>
+        </div>
+      )}
 
       {/* HISTORIAL RÁPIDO DE HOY */}
       {registrosHoy.length > 0 && (
