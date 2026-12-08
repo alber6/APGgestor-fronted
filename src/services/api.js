@@ -90,6 +90,7 @@ export const getMyTimeRecords = (params) => API.get('/time-records/mis-registros
 export const getAllTimeRecords = (params) => API.get('/time-records', { params });
 export const createManualTimeRecord = (recordData) => API.post('/time-records/manual', recordData);
 export const updateTimeRecord = (id, updateData) => API.put(`/time-records/${id}`, updateData);
+export const cleanOrphanTimeRecords = () => API.delete('/time-records/huerfanos');
 export const exportTimeRecordsCSV = (params) => API.get('/time-records/export/csv', { params, responseType: 'blob' });
 export const exportTimeRecordsPDF = (params) => API.get('/time-records/export/pdf', { params, responseType: 'blob' });
 

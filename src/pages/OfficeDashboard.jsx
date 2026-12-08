@@ -113,8 +113,13 @@ const OfficeDashboard = () => {
   const [modalOperario, setModalOperario] = useState({ abierto: false, modo: 'crear', datos: null });
   const [formOperario, setFormOperario] = useState({
     nombre: '',
+    dni: '',
     password: '',
-    rol: 'operario'
+    rol: 'operario',
+    horario: {
+      tipoJornada: 'continua',
+      tramos: [{ inicio: '08:00', fin: '16:00' }]
+    }
   });
 
   const [nuevoDoc, setNuevoDoc] = useState({ nombre: '', url: '', tipo: 'plano_electrico' });
@@ -373,18 +378,71 @@ const OfficeDashboard = () => {
   // =========================================================================
   // 👷 GESTIÓN DE OPERARIOS
   // =========================================================================
+  const normalizarHorarioForm = (horario) => {
+    const tramos = Array.isArray(horario?.tramos) && horario.tramos.length > 0
+      ? horario.tramos.map(t => ({ inicio: t.inicio || '08:00', fin: t.fin || '16:00' }))
+      : [{ inicio: '08:00', fin: '16:00' }];
+    return {
+      tipoJornada: horario?.tipoJornada === 'partida' ? 'partida' : 'continua',
+      tramos
+    };
+  };
+
   const abrirModalCrearOperario = () => {
-    setFormOperario({ nombre: '', password: '1234', rol: 'operario' });
+    setFormOperario({
+      nombre: '',
+      dni: '',
+      password: '1234',
+      rol: 'operario',
+      horario: {
+        tipoJornada: 'continua',
+        tramos: [{ inicio: '08:00', fin: '16:00' }]
+      }
+    });
     setModalOperario({ abierto: true, modo: 'crear', datos: null });
   };
 
   const abrirModalEditarOperario = (op) => {
     setFormOperario({
       nombre: op.nombre || '',
+      dni: op.dni || '',
       password: '',
-      rol: op.rol || 'operario'
+      rol: op.rol || 'operario',
+      horario: normalizarHorarioForm(op.horario)
     });
     setModalOperario({ abierto: true, modo: 'editar', datos: op });
+  };
+
+  const cambiarTipoJornadaOperario = (tipo) => {
+    setFormOperario((prev) => ({
+      ...prev,
+      horario: tipo === 'partida'
+        ? {
+            tipoJornada: 'partida',
+            tramos: [
+              { inicio: '09:00', fin: '14:00' },
+              { inicio: '16:00', fin: '19:00' }
+            ]
+          }
+        : {
+            tipoJornada: 'continua',
+            tramos: [{ inicio: '08:00', fin: '16:00' }]
+          }
+    }));
+  };
+
+  const actualizarTramoOperario = (index, campo, valor) => {
+    setFormOperario((prev) => {
+      const tramosCopia = [...(prev.horario?.tramos || [])];
+      tramosCopia[index] = { ...tramosCopia[index], [campo]: valor };
+      return {
+        ...prev,
+        horario: {
+          ...prev.horario,
+          tramos: tramosCopia
+        }
+      };
+    });
   };
 
   const handleGuardarOperario = async (e) => {
@@ -402,18 +460,18 @@ const OfficeDashboard = () => {
       }
       setModalOperario({ abierto: false, modo: 'crear', datos: null });
     } catch (err) {
-      alert("❌ Error al guardar operario.");
+      alert(err.response?.data?.error || err.response?.data?.message || "❌ Error al guardar operario.");
     }
   };
 
   const handleEliminarOperario = async (id, nombre) => {
-    if (!window.confirm(`⚠️ ¿Estás seguro de eliminar al operario "${nombre}"?`)) return;
+    if (!window.confirm(`⚠️ ¿Dar de baja al operario "${nombre}"?\nSe desactivará su acceso al sistema, pero se conservarán intactos sus fichajes históricos por exigencia legal.`)) return;
     try {
       await deleteOperator(id);
       setOperarios(operarios.filter(o => o._id !== id));
-      alert("🗑️ Operario eliminado con éxito.");
+      alert("🔒 Operario dado de baja con éxito (historial horario conservado).");
     } catch (err) {
-      alert("❌ Error al eliminar operario.");
+      alert("❌ Error al dar de baja al operario.");
     }
   };
 
@@ -776,6 +834,15 @@ const OfficeDashboard = () => {
                     </div>
 
                     <h3 style={{ fontSize: '18px', margin: '10px 0 4px 0', color: '#0f172a' }}>{op.nombre}</h3>
+                    <div style={{ fontSize: '12px', color: '#475569', marginBottom: '6px' }}>
+                      🪪 DNI/NIE: <strong>{op.dni || 'Sin DNI registrado'}</strong>
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#475569', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '6px 8px' }}>
+                      🕒{' '}
+                      {op.horario?.tipoJornada === 'partida' && op.horario?.tramos?.length > 1
+                        ? `Partida: ${op.horario.tramos.map(t => `${t.inicio}-${t.fin}`).join(' y ')}`
+                        : `Continua: ${(op.horario?.tramos?.[0]?.inicio || '08:00')} - ${(op.horario?.tramos?.[0]?.fin || '16:00')}`}
+                    </div>
                   </div>
 
                   <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
@@ -783,7 +850,7 @@ const OfficeDashboard = () => {
                       ✏️ Editar Datos / Clave
                     </button>
                     <button onClick={() => handleEliminarOperario(op._id, op.nombre)} className="btn-accion-mini btn-eliminar">
-                      🗑️ Eliminar
+                      🚫 Dar de baja
                     </button>
                   </div>
                 </div>
@@ -1135,6 +1202,15 @@ const OfficeDashboard = () => {
                 required 
               />
 
+              <label>DNI / NIE del Trabajador:</label>
+              <input 
+                type="text" 
+                value={formOperario.dni} 
+                onChange={(e) => setFormOperario({ ...formOperario, dni: e.target.value.toUpperCase() })}
+                placeholder="Ej: 12345678Z (opcional para cuentas antiguas)" 
+                maxLength={12}
+              />
+
               <label>Rol de Usuario:</label>
               <select 
                 value={formOperario.rol} 
@@ -1152,6 +1228,55 @@ const OfficeDashboard = () => {
                 placeholder={modalOperario.modo === 'crear' ? 'Ej: 1234' : 'Dejar en blanco para no modificar'} 
                 required={modalOperario.modo === 'crear'}
               />
+
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', marginTop: '8px', marginBottom: '10px' }}>
+                <label style={{ display: 'block', marginBottom: '6px', color: '#0f172a', fontWeight: '700' }}>
+                  🕒 Horario Laboral Asignado (Cierre Automático):
+                </label>
+
+                <select
+                  value={formOperario.horario?.tipoJornada || 'continua'}
+                  onChange={(e) => cambiarTipoJornadaOperario(e.target.value)}
+                  style={{ marginBottom: '10px' }}
+                >
+                  <option value="continua">☀️ Jornada Continua (ej. 08:00 - 16:00)</option>
+                  <option value="partida">🌗 Jornada Partida (ej. 09:00 - 14:00 y 16:00 - 19:00)</option>
+                </select>
+
+                {(formOperario.horario?.tramos || [{ inicio: '08:00', fin: '16:00' }]).map((tramo, idx) => (
+                  <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
+                    <div>
+                      <label style={{ fontSize: '12px' }}>
+                        {formOperario.horario?.tipoJornada === 'partida'
+                          ? (idx === 0 ? 'Entrada Mañana:' : 'Entrada Tarde:')
+                          : 'Hora Entrada:'}
+                      </label>
+                      <input
+                        type="time"
+                        value={tramo.inicio}
+                        onChange={(e) => actualizarTramoOperario(idx, 'inicio', e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '12px' }}>
+                        {formOperario.horario?.tipoJornada === 'partida'
+                          ? (idx === 0 ? 'Salida Mañana:' : 'Salida Tarde:')
+                          : 'Hora Salida:'}
+                      </label>
+                      <input
+                        type="time"
+                        value={tramo.fin}
+                        onChange={(e) => actualizarTramoOperario(idx, 'fin', e.target.value)}
+                        required
+                      />
+                    </div>
+                  </div>
+                ))}
+                <small style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>
+                  Si el operario olvida fichar la salida o ficha más tarde, se cerrará automáticamente al fin del tramo correspondiente.
+                </small>
+              </div>
 
               <button type="submit" className="btn-crear-destacado" style={{ width: '100%', justifyContent: 'center', marginTop: '10px' }}>
                 💾 Guardar Operario

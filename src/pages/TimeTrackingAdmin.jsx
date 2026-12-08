@@ -3,6 +3,7 @@ import {
   getAllTimeRecords,
   createManualTimeRecord,
   updateTimeRecord,
+  cleanOrphanTimeRecords,
   exportTimeRecordsCSV,
   exportTimeRecordsPDF,
   getUsers,
@@ -16,7 +17,7 @@ const TimeTrackingAdmin = () => {
 
   // Filtros
   const [mesSeleccionado, setMesSeleccionado] = useState(
-    new Date().toISOString().substring(0, 7)
+    new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date()).substring(0, 7)
   );
   const [usuarioSeleccionado, setUsuarioSeleccionado] = useState('todos');
   const [usuarios, setUsuarios] = useState([]);
@@ -24,6 +25,8 @@ const TimeTrackingAdmin = () => {
 
   // Datos Fichajes
   const [registros, setRegistros] = useState([]);
+  const [totalHuerfanos, setTotalHuerfanos] = useState(0);
+  const [limpiandoHuerfanos, setLimpiandoHuerfanos] = useState(false);
   const [resumen, setResumen] = useState(null);
   const [permisosAprobados, setPermisosAprobados] = useState([]);
 
@@ -71,19 +74,24 @@ const TimeTrackingAdmin = () => {
       .catch((err) => console.error('Error al cargar usuarios:', err));
   }, []);
 
-    // Cargar registros de fichajes con filtros
-    const cargarRegistros = async () => {
-      setCargando(true);
-      try {
-        const params = {
-          mes: mesSeleccionado
-        };
-        if (usuarioSeleccionado && usuarioSeleccionado !== 'todos') {
-          params.usuarioId = usuarioSeleccionado;
-        }
+  const esFiltroUsuarioReal = (val) => (
+    Boolean(val) && val !== 'todos' && val !== '__huerfanos__' && val !== '__sin_huerfanos__'
+  );
+
+  // Cargar registros de fichajes con filtros
+  const cargarRegistros = async () => {
+    setCargando(true);
+    try {
+      const params = {
+        mes: mesSeleccionado
+      };
+      if (esFiltroUsuarioReal(usuarioSeleccionado)) {
+        params.usuarioId = usuarioSeleccionado;
+      }
 
         const res = await getAllTimeRecords(params);
       setRegistros(res.data.registros || []);
+      setTotalHuerfanos(res.data.totalHuerfanos || 0);
       setResumen(res.data.resumen || null);
       setPermisosAprobados(res.data.permisosAprobados || []);
     } catch (err) {
@@ -94,12 +102,34 @@ const TimeTrackingAdmin = () => {
     }
   };
 
+  // Limpiar registros huérfanos antiguos (donde el usuario fue borrado físicamente en el pasado)
+  const handleLimpiarHuerfanos = async () => {
+    if (!window.confirm(`⚠️ Se eliminarán únicamente los ${totalHuerfanos} registro(s) huérfano(s) cuyo empleado ya no existe en base de datos.\nLos fichajes de empleados activos o dados de baja lógica se conservarán intactos. ¿Continuar?`)) {
+      return;
+    }
+    setLimpiandoHuerfanos(true);
+    try {
+      const res = await cleanOrphanTimeRecords();
+      setMensaje({ tipo: 'exito', texto: res.data?.message || 'Registros huérfanos limpiados.' });
+      setTimeout(() => setMensaje(null), 5000);
+      if (usuarioSeleccionado === '__huerfanos__') {
+        setUsuarioSeleccionado('todos');
+      }
+      await cargarRegistros();
+    } catch (err) {
+      console.error('Error al limpiar huérfanos:', err);
+      alert(err.response?.data?.message || 'Error al limpiar registros huérfanos.');
+    } finally {
+      setLimpiandoHuerfanos(false);
+    }
+  };
+
   // Cargar solicitudes de vacaciones y permisos
   const cargarPermisos = async () => {
     setCargandoPermisos(true);
     try {
       const params = {};
-      if (usuarioSeleccionado !== 'todos') {
+      if (esFiltroUsuarioReal(usuarioSeleccionado)) {
         params.usuarioId = usuarioSeleccionado;
       }
       if (filtroEstadoPermiso !== 'TODOS') {
@@ -154,7 +184,7 @@ const TimeTrackingAdmin = () => {
     setDescargando(true);
     try {
       const params = { mes: mesSeleccionado };
-      if (usuarioSeleccionado !== 'todos') {
+      if (esFiltroUsuarioReal(usuarioSeleccionado)) {
         params.usuarioId = usuarioSeleccionado;
       }
 
@@ -184,7 +214,7 @@ const TimeTrackingAdmin = () => {
     setDescargando(true);
     try {
       const params = { mes: mesSeleccionado };
-      if (usuarioSeleccionado !== 'todos') {
+      if (esFiltroUsuarioReal(usuarioSeleccionado)) {
         params.usuarioId = usuarioSeleccionado;
       }
 
@@ -224,6 +254,7 @@ const TimeTrackingAdmin = () => {
         tipo: formManual.tipo,
         timestamp: new Date(fechaHoraISO),
         fecha: formManual.fecha,
+        hora: formManual.hora,
         observaciones: formManual.observaciones,
         motivo: formManual.motivo
       };
@@ -247,10 +278,29 @@ const TimeTrackingAdmin = () => {
     }
   };
 
+  // ABRIR MODAL DE ALTA MANUAL CON CONTEXTO OPCIONAL (EMPLEADO / FECHA)
+  const abrirModalManualConContexto = (usuarioIdPreset = '', fechaPreset = '') => {
+    const hoyMadrid = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date());
+    setFormManual({
+      usuarioId: usuarioIdPreset || (esFiltroUsuarioReal(usuarioSeleccionado) ? usuarioSeleccionado : ''),
+      tipo: 'ENTRADA',
+      fecha: fechaPreset || hoyMadrid,
+      hora: '08:00',
+      observaciones: '',
+      motivo: ''
+    });
+    setModalManualAbierto(true);
+  };
+
   // ABRIR MODAL EDICIÓN AUDITADA
   const abrirEdicion = (reg) => {
     const d = new Date(reg.timestamp);
-    const horaFormato = d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const horaFormato = d.toLocaleTimeString('es-ES', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'Europe/Madrid'
+    });
 
     setFormEdicion({
       id: reg._id,
@@ -277,6 +327,7 @@ const TimeTrackingAdmin = () => {
         tipo: formEdicion.tipo,
         timestamp: new Date(fechaHoraISO),
         fecha: formEdicion.fecha,
+        hora: formEdicion.hora,
         observaciones: formEdicion.observaciones,
         motivo: formEdicion.motivo
       };
@@ -308,8 +359,187 @@ const TimeTrackingAdmin = () => {
 
   const formatearHora = (date) => {
     if (!date) return '--:--';
-    return new Date(date).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    return new Date(date).toLocaleTimeString('es-ES', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Europe/Madrid'
+    });
   };
+
+  const getMadridDateISO = (date = new Date()) => {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(date);
+  };
+
+  const getMadridMinutesOfDay = (date) => {
+    const str = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Madrid',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(new Date(date));
+    const [h, m] = str.split(':').map(Number);
+    return (h === 24 ? 0 : h) * 60 + m;
+  };
+
+  const formatMinutesDuration = (mins) => {
+    if (!mins || isNaN(mins) || mins <= 0) return '0h 00m';
+    const rounded = Math.round(mins);
+    const h = Math.floor(rounded / 60);
+    const m = rounded % 60;
+    return `${h}h ${m < 10 ? '0' : ''}${m}m`;
+  };
+
+  const formatearFechaBonita = (fechaStr) => {
+    if (!fechaStr) return '';
+    const [y, m, d] = fechaStr.split('-').map(Number);
+    const refDate = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    const texto = refDate.toLocaleDateString('es-ES', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Europe/Madrid'
+    });
+    return texto.charAt(0).toUpperCase() + texto.slice(1);
+  };
+
+  const formatearHorarioLabel = (horario) => {
+    const tramos = horario?.tramos;
+    if (!Array.isArray(tramos) || tramos.length === 0) {
+      return 'Continua: 08:00 - 16:00';
+    }
+    if (horario?.tipoJornada === 'partida' && tramos.length > 1) {
+      return `Partida: ${tramos.map((t) => `${t.inicio}-${t.fin}`).join(' · ')}`;
+    }
+    return `Continua: ${tramos[0].inicio} - ${tramos[0].fin}`;
+  };
+
+  // Construye segmentos para la barra 00–24h y calcula la duración asociada a cada fila Entrada/Pausa/Salida
+  const analizarDiaVisual = (regsDelDia = [], fechaStr = '') => {
+    const ordenados = [...regsDelDia].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+    const segmentos = [];
+    const duracionPorRegistro = {};
+
+    let inicioTrabajoTs = null;
+    let inicioPausaTs = null;
+
+    ordenados.forEach((r) => {
+      if (r.tipo === 'ENTRADA') {
+        inicioTrabajoTs = new Date(r.timestamp);
+      } else if (r.tipo === 'PAUSA_INICIO') {
+        if (inicioTrabajoTs) {
+          const finTs = new Date(r.timestamp);
+          const mins = Math.max(0, (finTs - inicioTrabajoTs) / 60000);
+          duracionPorRegistro[r._id] = mins;
+          segmentos.push({
+            tipo: 'trabajo',
+            startMin: getMadridMinutesOfDay(inicioTrabajoTs),
+            endMin: getMadridMinutesOfDay(finTs),
+            label: `${formatearHora(inicioTrabajoTs)} - ${formatearHora(finTs)} (${formatMinutesDuration(mins)})`
+          });
+          inicioTrabajoTs = null;
+        }
+        inicioPausaTs = new Date(r.timestamp);
+      } else if (r.tipo === 'PAUSA_FIN') {
+        if (inicioPausaTs) {
+          const finTs = new Date(r.timestamp);
+          const mins = Math.max(0, (finTs - inicioPausaTs) / 60000);
+          duracionPorRegistro[r._id] = mins;
+          segmentos.push({
+            tipo: 'pausa',
+            startMin: getMadridMinutesOfDay(inicioPausaTs),
+            endMin: getMadridMinutesOfDay(finTs),
+            label: `Pausa ${formatearHora(inicioPausaTs)} - ${formatearHora(finTs)} (${formatMinutesDuration(mins)})`
+          });
+          inicioPausaTs = null;
+        }
+        inicioTrabajoTs = new Date(r.timestamp);
+      } else if (r.tipo === 'SALIDA') {
+        const finTs = new Date(r.timestamp);
+        if (inicioTrabajoTs) {
+          const mins = Math.max(0, (finTs - inicioTrabajoTs) / 60000);
+          duracionPorRegistro[r._id] = mins;
+          segmentos.push({
+            tipo: r.origen === 'cierre_automatico' ? 'trabajo_auto' : 'trabajo',
+            startMin: getMadridMinutesOfDay(inicioTrabajoTs),
+            endMin: getMadridMinutesOfDay(finTs),
+            label: `${formatearHora(inicioTrabajoTs)} - ${formatearHora(finTs)} (${formatMinutesDuration(mins)})`
+          });
+          inicioTrabajoTs = null;
+        }
+        if (inicioPausaTs) {
+          const mins = Math.max(0, (finTs - inicioPausaTs) / 60000);
+          segmentos.push({
+            tipo: 'pausa',
+            startMin: getMadridMinutesOfDay(inicioPausaTs),
+            endMin: getMadridMinutesOfDay(finTs),
+            label: `Pausa ${formatearHora(inicioPausaTs)} - ${formatearHora(finTs)} (${formatMinutesDuration(mins)})`
+          });
+          inicioPausaTs = null;
+        }
+      }
+    });
+
+    // Si hay un tramo abierto hoy, mostrar segmento en curso hasta la hora actual en Madrid
+    if (inicioTrabajoTs && fechaStr === getMadridDateISO()) {
+      const now = new Date();
+      const mins = Math.max(0, (now - inicioTrabajoTs) / 60000);
+      segmentos.push({
+        tipo: 'en_curso',
+        startMin: getMadridMinutesOfDay(inicioTrabajoTs),
+        endMin: Math.max(getMadridMinutesOfDay(inicioTrabajoTs) + 12, getMadridMinutesOfDay(now)),
+        label: `En curso desde ${formatearHora(inicioTrabajoTs)} (${formatMinutesDuration(mins)})`
+      });
+    }
+
+    return { ordenados, segmentos, duracionPorRegistro };
+  };
+
+  // Agrupar días calculados por empleado para los bloques visuales
+  const bloquesPorEmpleado = React.useMemo(() => {
+    const dias = resumen?.dias || [];
+    const mapa = {};
+
+    dias.forEach((dia) => {
+      if (!dia.registros || dia.registros.length === 0) return;
+      const uId = dia.usuarioId || 'huerfano__eliminado';
+      if (!mapa[uId]) {
+        const userFromList = usuarios.find((u) => String(u._id) === String(uId));
+        mapa[uId] = {
+          usuarioId: uId,
+          nombre: dia.usuarioNombre || userFromList?.nombre || 'Empleado eliminado',
+          dni: dia.usuarioDni || userFromList?.dni || 'Sin DNI',
+          rol: dia.usuarioRol || userFromList?.rol || 'operario',
+          usuarioActivo: dia.usuarioActivo !== undefined ? dia.usuarioActivo : true,
+          esHuerfano: Boolean(dia.esHuerfano),
+          horario: dia.usuarioHorario || userFromList?.horario,
+          totalHoras: 0,
+          horasOrdinarias: 0,
+          horasExtra: 0,
+          dias: []
+        };
+      }
+      mapa[uId].totalHoras += dia.totalHoras || 0;
+      mapa[uId].horasOrdinarias += dia.horasOrdinarias || 0;
+      mapa[uId].horasExtra += dia.horasExtra || 0;
+      mapa[uId].dias.push(dia);
+    });
+
+    let bloques = Object.values(mapa)
+      .map((emp) => ({
+        ...emp,
+        dias: [...emp.dias].sort((a, b) => b.fecha.localeCompare(a.fecha))
+      }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre));
+
+    if (usuarioSeleccionado === '__huerfanos__') {
+      bloques = bloques.filter((b) => b.esHuerfano);
+    } else if (usuarioSeleccionado === '__sin_huerfanos__') {
+      bloques = bloques.filter((b) => !b.esHuerfano);
+    }
+
+    return bloques;
+  }, [resumen, usuarios, usuarioSeleccionado]);
 
   const tiposBadge = {
     ENTRADA: { label: 'Entrada', bg: '#d1fae5', color: '#065f46', icon: '🟢' },
@@ -349,7 +579,7 @@ const TimeTrackingAdmin = () => {
           </button>
 
           <button
-            onClick={() => setModalManualAbierto(true)}
+            onClick={() => abrirModalManualConContexto()}
             className="boton-accion-primario"
           >
             ➕ Fichaje Manual
@@ -409,7 +639,9 @@ const TimeTrackingAdmin = () => {
                 onChange={(e) => setUsuarioSeleccionado(e.target.value)}
                 className="select-filtro"
               >
-                <option value="todos">👥 Todos los empleados</option>
+                <option value="todos">👥 Todos los empleados (incl. bajas/eliminados)</option>
+                <option value="__sin_huerfanos__">✅ Ocultar registros huérfanos</option>
+                <option value="__huerfanos__">👻 Solo registros huérfanos</option>
                 {usuarios.map((u) => (
                   <option key={u._id} value={u._id}>
                     {u.nombre} ({u.dni || 'Sin DNI'}) - {u.rol}
@@ -479,10 +711,29 @@ const TimeTrackingAdmin = () => {
             </div>
           )}
 
-          {/* TABLA PRINCIPAL DE AUDITORÍA Y REGISTROS */}
+          {/* AVISO Y LIMPIEZA CONTROLADA DE REGISTROS HUÉRFANOS */}
+          {totalHuerfanos > 0 && (
+            <div className="banner-huerfanos-horario">
+              <div>
+                <strong>👻 Detectados {totalHuerfanos} registro(s) huérfano(s) de empleados eliminados anteriormente</strong>
+                <p style={{ margin: '2px 0 0 0', fontSize: '12px' }}>
+                  Los nuevos empleados dados de baja conservan su nombre y DNI. Puedes filtrar estos registros antiguos o limpiarlos si no corresponden a histórico necesario.
+                </p>
+              </div>
+              <button
+                onClick={handleLimpiarHuerfanos}
+                disabled={limpiandoHuerfanos}
+                className="boton-limpiar-huerfanos"
+              >
+                {limpiandoHuerfanos ? '⏳ Limpiando...' : '🧹 Limpiar huérfanos'}
+              </button>
+            </div>
+          )}
+
+          {/* BLOQUES DE JORNADAS POR EMPLEADO (ESTRUCTURA VISUAL POR DÍAS + BARRA 00-24H) */}
           <div className="tabla-contenedor-horario">
             <div className="tabla-header-info">
-              <h3>📋 Registro Detallado de Fichajes y Trazabilidad</h3>
+              <h3>📋 Jornadas y Trazabilidad por Empleado</h3>
               <span className="badge-legal-info">Inalterabilidad protegida por RD-ley 8/2019</span>
             </div>
 
@@ -490,125 +741,239 @@ const TimeTrackingAdmin = () => {
           <div style={{ padding: '30px', textAlign: 'center', color: '#64748b' }}>
             ⏳ Consultando base de datos de control horario...
           </div>
-        ) : registros.length === 0 ? (
+        ) : bloquesPorEmpleado.length === 0 ? (
           <div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>
             📭 No hay fichajes registrados para los filtros seleccionados ({mesSeleccionado}).
           </div>
         ) : (
-          <div className="tabla-scroll-responsive">
-            <table className="tabla-horario">
-              <thead>
-                <tr>
-                  <th>TRABAJADOR</th>
-                  <th>TIPO</th>
-                  <th>FECHA Y HORA</th>
-                  <th>GEOLOCALIZACIÓN GPS</th>
-                  <th>ORIGEN / AUDITORÍA</th>
-                  <th>OBSERVACIONES</th>
-                  <th style={{ textAlign: 'center' }}>ACCIONES</th>
-                </tr>
-              </thead>
-              <tbody>
-                {registros.map((reg) => {
-                  const itemTipo = tiposBadge[reg.tipo] || { label: reg.tipo, bg: '#e2e8f0', color: '#334155', icon: '📍' };
-                  const tieneAudit = reg.auditTrail && reg.auditTrail.length > 0;
-                  const esManual = reg.origen === 'manual_admin';
-
-                  return (
-                    <tr key={reg._id}>
-                      {/* Trabajador */}
-                      <td>
-                        <strong>{reg.usuario?.nombre || 'Desconocido'}</strong>
-                        <div style={{ fontSize: '11px', color: '#64748b' }}>
-                          DNI: {reg.usuario?.dni || 'Sin DNI'}
-                        </div>
-                      </td>
-
-                      {/* Tipo */}
-                      <td>
-                        <span
-                          className="badge-tipo-fichaje"
-                          style={{ backgroundColor: itemTipo.bg, color: itemTipo.color }}
-                        >
-                          {itemTipo.icon} {itemTipo.label}
-                        </span>
-                      </td>
-
-                      {/* Fecha y Hora Exacta */}
-                      <td>
-                        <strong>{formatearHora(reg.timestamp)}</strong>
-                        <div style={{ fontSize: '11px', color: '#64748b' }}>{reg.fecha}</div>
-                      </td>
-
-                      {/* Geolocalización GPS */}
-                      <td>
-                        {reg.geolocalizacion?.capturada ? (
-                          <div>
-                            <a
-                              href={`https://www.google.com/maps?q=${reg.geolocalizacion.latitud},${reg.geolocalizacion.longitud}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="enlace-gps-maps"
-                              title="Ver en Google Maps"
-                            >
-                              🛰️ {reg.geolocalizacion.latitud.toFixed(4)}, {reg.geolocalizacion.longitud.toFixed(4)} ↗
-                            </a>
-                            <div style={{ fontSize: '10px', color: '#059669' }}>
-                              Precisión: ±{Math.round(reg.geolocalizacion.precision || 0)}m
-                            </div>
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-                            {reg.geolocalizacion?.direccionAprox || 'Sin GPS'}
+          <div className="jornadas-empleados-lista">
+            {bloquesPorEmpleado.map((empleado) => (
+              <div key={empleado.usuarioId} className="bloque-empleado-horario">
+                {/* CABECERA DEL EMPLEADO CON RESUMEN Y BOTÓN AÑADIR FICHAJE */}
+                <div className="bloque-empleado-header">
+                  <div className="empleado-identidad">
+                    <div className="empleado-avatar-circulo">
+                      {(empleado.nombre || 'O').slice(0, 2).toUpperCase()}
+                    </div>
+                    <div>
+                      <div className="empleado-nombre-fila">
+                        <strong>{empleado.nombre}</strong>
+                        {empleado.esHuerfano ? (
+                          <span className="badge-estado-huerfano">👻 Empleado eliminado</span>
+                        ) : empleado.usuarioActivo === false ? (
+                          <span className="badge-estado-baja">🔒 Baja</span>
+                        ) : null}
+                        {!empleado.esHuerfano && (
+                          <span className="chip-horario-empleado">
+                            🕒 {formatearHorarioLabel(empleado.horario)}
                           </span>
                         )}
-                      </td>
+                      </div>
+                      <div className="empleado-meta-sub">
+                        DNI: {empleado.dni || 'Sin DNI'} · {empleado.dias.length} jornada{empleado.dias.length !== 1 ? 's' : ''}
+                      </div>
+                    </div>
+                  </div>
 
-                      {/* Origen y Auditoría */}
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                          {esManual && (
-                            <span className="badge-audit badge-manual">
-                              ✍️ Manual Admin
-                            </span>
-                          )}
-                          {tieneAudit ? (
-                            <button
-                              onClick={() => verAuditoria(reg)}
-                              className="boton-ver-auditoria"
-                            >
-                              ⚠️ Modificado ({reg.auditTrail.length} cambio{reg.auditTrail.length > 1 ? 's' : ''})
-                            </button>
-                          ) : (
-                            <span className="badge-audit badge-original">
-                              🔒 Original Inalterado
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Observaciones */}
-                      <td>
-                        <span style={{ fontSize: '12px', color: '#475569' }}>
-                          {reg.observaciones || '-'}
+                  <div className="empleado-resumen-acciones">
+                    <div className="empleado-totales-pills">
+                      <span className="pill-total-emp">
+                        ⏱️ Total: <strong>{formatDuration(empleado.totalHoras)}</strong>
+                      </span>
+                      <span className="pill-ord-emp">
+                        Ord: <strong>{formatDuration(empleado.horasOrdinarias)}</strong>
+                      </span>
+                      {empleado.horasExtra > 0 && (
+                        <span className="pill-extra-emp">
+                          Extra: <strong>{formatDuration(empleado.horasExtra)}</strong>
                         </span>
-                      </td>
+                      )}
+                    </div>
 
-                      {/* Acciones */}
-                      <td style={{ textAlign: 'center' }}>
-                        <button
-                          onClick={() => abrirEdicion(reg)}
-                          className="boton-accion-editar-fichaje"
-                          title="Corregir fichaje con justificación legal obligatoria"
-                        >
-                          ✏️ Editar
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                    {!empleado.esHuerfano && (
+                      <button
+                        onClick={() => abrirModalManualConContexto(empleado.usuarioId)}
+                        className="boton-accion-primario"
+                        style={{ padding: '7px 12px', fontSize: '12px' }}
+                      >
+                        ➕ Añadir fichaje
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* TARJETAS POR DÍA */}
+                <div className="tarjetas-dias-grid">
+                  {empleado.dias.map((dia) => {
+                    const { ordenados, segmentos, duracionPorRegistro } = analizarDiaVisual(dia.registros, dia.fecha);
+                    const marcasHoras = ['00', '04', '08', '12', '16', '20', '24'];
+
+                    return (
+                      <div key={`${empleado.usuarioId}_${dia.fecha}`} className="tarjeta-dia-jornada">
+                        {/* CABECERA DEL DÍA */}
+                        <div className="tarjeta-dia-header">
+                          <div className="dia-fecha-titulo">
+                            <strong>📅 {formatearFechaBonita(dia.fecha)}</strong>
+                            <span className="dia-fecha-iso">({dia.fecha})</span>
+                            {dia.cierreAutomatico && (
+                              <span className="badge-cierre-auto" title="Contiene salida registrada automáticamente al fin de tramo teórico">
+                                🤖 Cierre automático
+                              </span>
+                            )}
+                            {dia.tieneEntradaFueraHorario && (
+                              <span className="badge-fuera-horario" title="Contiene una entrada registrada fuera de su turno asignado">
+                                ⚠️ Fuera de horario
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="dia-totales-badges">
+                            <span className="badge-dia-pausa">
+                              ☕ Pausa: <strong>{formatMinutesDuration(dia.minutosPausa)}</strong>
+                            </span>
+                            <span className="badge-dia-total">
+                              ⏱️ Total día: <strong>{formatDuration(dia.totalHoras)}</strong>
+                            </span>
+                            {dia.horasExtra > 0 && (
+                              <span className="badge-dia-extra">
+                                +{formatDuration(dia.horasExtra)} extra
+                              </span>
+                            )}
+                            {!empleado.esHuerfano && (
+                              <button
+                                onClick={() => abrirModalManualConContexto(empleado.usuarioId, dia.fecha)}
+                                className="boton-mini-dia-anadir"
+                                title={`Añadir fichaje el ${dia.fecha}`}
+                              >
+                                + Fichaje
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* BARRA HORARIA 00 A 24 */}
+                        <div className="timeline-24h-contenedor">
+                          <div className="timeline-24h-barra">
+                            {segmentos.map((seg, sIdx) => {
+                              const leftPct = Math.max(0, Math.min(100, (seg.startMin / 1440) * 100));
+                              const widthPct = Math.max(0.8, Math.min(100 - leftPct, ((seg.endMin - seg.startMin) / 1440) * 100));
+                              return (
+                                <div
+                                  key={sIdx}
+                                  className={`timeline-segmento seg-${seg.tipo}`}
+                                  style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                                  title={seg.label}
+                                />
+                              );
+                            })}
+                          </div>
+                          <div className="timeline-24h-escala">
+                            {marcasHoras.map((h) => (
+                              <span key={h}>{h}:00</span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* FILAS DE ENTRADA, PAUSA Y SALIDA */}
+                        <div className="filas-fichajes-dia">
+                          {ordenados.map((reg) => {
+                            const itemTipo = tiposBadge[reg.tipo] || { label: reg.tipo, bg: '#e2e8f0', color: '#334155', icon: '📍' };
+                            const tieneAudit = reg.auditTrail && reg.auditTrail.length > 0;
+                            const esManual = reg.origen === 'manual_admin';
+                            const esAuto = reg.origen === 'cierre_automatico';
+                            const duracionMin = duracionPorRegistro[reg._id];
+
+                            return (
+                              <div key={reg._id} className="fila-fichaje-item">
+                                <div className="fila-fichaje-tipo-hora">
+                                  <span
+                                    className="badge-tipo-fichaje"
+                                    style={{ backgroundColor: itemTipo.bg, color: itemTipo.color }}
+                                  >
+                                    {itemTipo.icon} {itemTipo.label}
+                                  </span>
+                                  <strong className="fila-fichaje-hora">{formatearHora(reg.timestamp)}</strong>
+                                  {duracionMin !== undefined && (
+                                    <span className="badge-duracion-tramo">
+                                      ⏱ {formatMinutesDuration(duracionMin)}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="fila-fichaje-meta">
+                                  {reg.geolocalizacion?.capturada ? (
+                                    <a
+                                      href={`https://www.google.com/maps?q=${reg.geolocalizacion.latitud},${reg.geolocalizacion.longitud}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="enlace-gps-maps"
+                                      title="Ver en Google Maps"
+                                      style={{ fontSize: '11px' }}
+                                    >
+                                      🛰️ GPS (±{Math.round(reg.geolocalizacion.precision || 0)}m) ↗
+                                    </a>
+                                  ) : (
+                                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                                      {reg.geolocalizacion?.direccionAprox || 'Sin GPS'}
+                                    </span>
+                                  )}
+
+                                  {esAuto && (
+                                    <span className="badge-cierre-auto">
+                                      🤖 Cierre Automático
+                                    </span>
+                                  )}
+                                  {reg.fueraDeHorario && (
+                                    <span className="badge-fuera-horario">
+                                      ⚠️ Fuera de horario
+                                    </span>
+                                  )}
+                                  {esManual && (
+                                    <span className="badge-audit badge-manual">
+                                      ✍️ Manual Admin
+                                    </span>
+                                  )}
+                                  {tieneAudit ? (
+                                    <button
+                                      onClick={() => verAuditoria(reg)}
+                                      className="boton-ver-auditoria"
+                                    >
+                                      ⚠️ Modificado ({reg.auditTrail.length})
+                                    </button>
+                                  ) : (
+                                    !esAuto && !esManual && (
+                                      <span className="badge-audit badge-original">
+                                        🔒 Original
+                                      </span>
+                                    )
+                                  )}
+
+                                  {reg.observaciones && (
+                                    <span className="fila-fichaje-obs" title={reg.observaciones}>
+                                      💬 {reg.observaciones}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="fila-fichaje-acciones">
+                                  <button
+                                    onClick={() => abrirEdicion(reg)}
+                                    className="boton-accion-editar-fichaje"
+                                    title="Corregir fichaje con justificación legal obligatoria"
+                                  >
+                                    ✏️ Editar
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -644,7 +1009,9 @@ const TimeTrackingAdmin = () => {
                 onChange={(e) => setUsuarioSeleccionado(e.target.value)}
                 className="select-filtro"
               >
-                <option value="todos">👥 Todos los empleados</option>
+                <option value="todos">👥 Todos los empleados (incl. bajas/eliminados)</option>
+                <option value="__sin_huerfanos__">✅ Ocultar registros huérfanos</option>
+                <option value="__huerfanos__">👻 Solo registros huérfanos</option>
                 {usuarios.map((u) => (
                   <option key={u._id} value={u._id}>
                     {u.nombre} ({u.dni || 'Sin DNI'}) - {u.rol}
@@ -1038,39 +1405,86 @@ const TimeTrackingAdmin = () => {
             <div style={{ padding: '8px 0' }}>
               <p style={{ fontSize: '13px', color: '#475569', marginBottom: '14px' }}>
                 Historial de modificaciones del fichaje para el operario{' '}
-                <strong>{registroSeleccionado.usuario?.nombre}</strong> del día{' '}
+                <strong>{registroSeleccionado.usuario?.nombre || registroSeleccionado.usuarioNombre || 'Empleado eliminado'}</strong> del día{' '}
                 <strong>{registroSeleccionado.fecha}</strong>.
               </p>
 
               <div className="historial-audit-lista">
-                {registroSeleccionado.auditTrail.map((audit, idx) => (
-                  <div key={idx} className="tarjeta-audit-item">
-                    <div className="audit-item-header">
-                      <strong>👤 Modificado por: {audit.nombreModificador || audit.modificadoPor?.nombre || 'Administrador'}</strong>
-                      <span className="audit-fecha">
-                        {new Date(audit.fechaModificacion).toLocaleString('es-ES')}
-                      </span>
-                    </div>
+                {registroSeleccionado.auditTrail.map((audit, idx) => {
+                  const formatearFechaAudit = (fStr, ts) => {
+                    const base = fStr || (ts ? getMadridDateISO(new Date(ts)) : '');
+                    if (!base || !base.includes('-')) return base || '-';
+                    const [y, m, d] = base.split('-');
+                    return `${d}/${m}/${y}`;
+                  };
 
-                    <div className="audit-motivo-bloque">
-                      <span className="audit-motivo-label">Motivo Justificado:</span>
-                      <p className="audit-motivo-texto">"{audit.motivo}"</p>
-                    </div>
+                  const renderCamposAudit = (valores = {}, fallback = null) => {
+                    const tipoVal = valores?.tipo ?? fallback?.tipo;
+                    const tsVal = valores?.timestamp ?? fallback?.timestamp;
+                    const fechaVal = valores?.fecha ?? (valores?.timestamp ? getMadridDateISO(new Date(valores.timestamp)) : fallback?.fecha);
+                    const obsVal = valores?.observaciones !== undefined ? valores.observaciones : fallback?.observaciones;
+                    const badge = tiposBadge[tipoVal];
 
-                    {audit.valoresAnteriores && (
-                      <div className="audit-diff-grid">
-                        <div className="diff-col diff-anterior">
-                          <span>Valores Anteriores:</span>
-                          <code>{JSON.stringify(audit.valoresAnteriores, null, 2)}</code>
+                    return (
+                      <div className="audit-campos-lista">
+                        <div className="audit-campo-fila">
+                          <span className="audit-campo-etiqueta">Tipo:</span>
+                          <span className="audit-campo-valor">
+                            {badge ? `${badge.icon} ${badge.label}` : (tipoVal || '-')}
+                          </span>
                         </div>
-                        <div className="diff-col diff-nuevo">
-                          <span>Nuevos Valores:</span>
-                          <code>{JSON.stringify(audit.valoresNuevos, null, 2)}</code>
+                        <div className="audit-campo-fila">
+                          <span className="audit-campo-etiqueta">Fecha:</span>
+                          <span className="audit-campo-valor">{formatearFechaAudit(fechaVal, tsVal)}</span>
+                        </div>
+                        <div className="audit-campo-fila">
+                          <span className="audit-campo-etiqueta">Hora:</span>
+                          <span className="audit-campo-valor">
+                            <strong>{tsVal ? formatearHora(tsVal) : '--:--'}</strong>
+                          </span>
+                        </div>
+                        <div className="audit-campo-fila">
+                          <span className="audit-campo-etiqueta">Observaciones:</span>
+                          <span className="audit-campo-valor">{obsVal ? obsVal : 'Sin observaciones'}</span>
                         </div>
                       </div>
-                    )}
-                  </div>
-                ))}
+                    );
+                  };
+
+                  return (
+                    <div key={idx} className="tarjeta-audit-item">
+                      <div className="audit-item-header">
+                        <strong>👤 Modificado por: {audit.nombreModificador || audit.modificadoPor?.nombre || 'Administrador'}</strong>
+                        <span className="audit-fecha">
+                          {new Date(audit.fechaModificacion).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' })}
+                        </span>
+                      </div>
+
+                      <div className="audit-motivo-bloque">
+                        <span className="audit-motivo-label">Motivo Justificado:</span>
+                        <p className="audit-motivo-texto">"{audit.motivo}"</p>
+                      </div>
+
+                      {audit.valoresAnteriores ? (
+                        <div className="audit-diff-grid">
+                          <div className="diff-col diff-anterior">
+                            <span className="diff-col-titulo">Valores Anteriores</span>
+                            {renderCamposAudit(audit.valoresAnteriores)}
+                          </div>
+                          <div className="diff-col diff-nuevo">
+                            <span className="diff-col-titulo">Nuevos Valores</span>
+                            {renderCamposAudit(audit.valoresNuevos, audit.valoresAnteriores)}
+                          </div>
+                        </div>
+                      ) : audit.valoresNuevos && (
+                        <div className="diff-col diff-nuevo">
+                          <span className="diff-col-titulo">Datos Registrados (Alta Manual)</span>
+                          {renderCamposAudit(audit.valoresNuevos)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <div style={{ marginTop: '20px', textAlign: 'right' }}>

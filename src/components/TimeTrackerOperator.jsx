@@ -2,18 +2,22 @@ import React, { useState, useEffect } from 'react';
 import { punchTimeRecord, getCurrentTimeState } from '../services/api';
 import LeaveRequestOperator from './LeaveRequestOperator';
 
+// Ocultar temporalmente el bloque de vacaciones/permisos en la vista del empleado (código base conservado)
+const MOSTRAR_SOLICITUD_VACACIONES = false;
+
 const TimeTrackerOperator = () => {
-  const [estadoActual, setEstadoActual] = useState('FUERA'); // 'TRABAJANDO', 'EN_PAUSA', 'FUERA', 'VACACIONES'
+  const [estadoActual, setEstadoActual] = useState('FUERA'); // 'TRABAJANDO', 'EN_PAUSA', 'FUERA', 'VACACIONES', 'PENDIENTE_CIERRE_ANTERIOR'
   const [ultimoRegistro, setUltimoRegistro] = useState(null);
+  const [cierrePrevisto, setCierrePrevisto] = useState(null);
+  const [horarioAsignado, setHorarioAsignado] = useState(null);
   const [registrosHoy, setRegistrosHoy] = useState([]);
   const [minutosHoy, setMinutosHoy] = useState(0);
   const [permisoHoy, setPermisoHoy] = useState(null);
   const [cargando, setCargando] = useState(true);
   const [procesandoFichaje, setProcesandoFichaje] = useState(false);
   const [mensaje, setMensaje] = useState(null);
-    const [horaActual, setHoraActual] = useState(new Date());
+  const [horaActual, setHoraActual] = useState(new Date());
   const [gpsStatus, setGpsStatus] = useState({ disponible: false, mensaje: 'Buscando GPS...' });
-  const [horaSalidaManual, setHoraSalidaManual] = useState("18:00");
 
   // Reloj en tiempo real
   useEffect(() => {
@@ -51,6 +55,8 @@ const TimeTrackerOperator = () => {
       const res = await getCurrentTimeState();
       setEstadoActual(res.data.estado || 'FUERA');
       setUltimoRegistro(res.data.ultimoRegistro || null);
+      setCierrePrevisto(res.data.cierreAutomaticoPrevisto || null);
+      setHorarioAsignado(res.data.horario || null);
       setRegistrosHoy(res.data.registrosHoy || []);
       setMinutosHoy(res.data.minutosTrabajadosHoy || 0);
       setPermisoHoy(res.data.permisoHoy || null);
@@ -86,8 +92,8 @@ const TimeTrackerOperator = () => {
     });
   };
 
-    // Acción de Fichar (Entrada, Pausa, Reanudar, Salida)
-  const ejecutarFichaje = async (tipoAccion, hManual = null, fManual = null) => {
+  // Acción de Fichar (Entrada, Pausa, Reanudar, Salida)
+  const ejecutarFichaje = async (tipoAccion, esCierrePendiente = false) => {
     if (procesandoFichaje) return;
     setProcesandoFichaje(true);
     setMensaje(null);
@@ -98,14 +104,8 @@ const TimeTrackerOperator = () => {
       const payload = {
         tipo: tipoAccion,
         geolocalizacion: coords || { capturada: false, direccionAprox: 'Sin GPS directo' },
-        observaciones: hManual ? 'Cierre de jornada anterior olvidado (Ajuste manual)' : ''
+        ...(esCierrePendiente ? { cierrePendiente: true } : {})
       };
-
-      // Si es un cierre de día anterior
-      if (hManual && fManual) {
-        payload.horaManual = hManual;
-        payload.fechaManual = fManual;
-      }
 
       const res = await punchTimeRecord(payload);
 
@@ -118,7 +118,9 @@ const TimeTrackerOperator = () => {
 
       setMensaje({
         tipo: 'exito',
-        texto: nombresAcciones[tipoAccion] || res.data.message
+        texto: (res.data?.cierreAutomatico || res.data?.fueraDeHorario)
+          ? res.data.message
+          : (nombresAcciones[tipoAccion] || res.data.message)
       });
 
       // Recargar estado fresco
@@ -137,7 +139,11 @@ const TimeTrackerOperator = () => {
 
   const formatearHora = (fecha) => {
     if (!fecha) return '--:--';
-    return new Date(fecha).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    return new Date(fecha).toLocaleTimeString('es-ES', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Europe/Madrid'
+    });
   };
 
     const formatDuration = (decimalHours) => {
@@ -205,34 +211,27 @@ const TimeTrackerOperator = () => {
         </div>
       </div>
 
-      {/* AVISO DE JORNADA ABIERTA DÍA ANTERIOR */}
+      {/* AVISO DE JORNADA ABIERTA DÍA ANTERIOR (CIERRE AUTOMÁTICO AL FIN DE TRAMO) */}
       {estadoActual === 'PENDIENTE_CIERRE_ANTERIOR' && (
-        <div className="alerta-intratime error" style={{ flexDirection: 'column', gap: '15px', alignItems: 'center', textAlign: 'center' }}>
+        <div className="alerta-intratime error" style={{ flexDirection: 'column', gap: '12px', alignItems: 'center', textAlign: 'center' }}>
           <div>
-            <strong>⚠️ ATENCIÓN: JORNADA SIN CERRAR</strong>
-            <p style={{ margin: '5px 0' }}>No registraste la salida el día <strong>{ultimoRegistro?.fecha}</strong>. Debes cerrarla antes de poder fichar hoy.</p>
+            <strong>⚠️ ATENCIÓN: JORNADA PENDIENTE DE CIERRE</strong>
+            <p style={{ margin: '6px 0 0 0' }}>
+              No registraste la salida el día <strong>{ultimoRegistro?.fecha}</strong>.
+              Se cerrará automáticamente a las <strong>{cierrePrevisto?.hora || '16:00'}</strong> (fin de tu tramo asignado) para habilitar el fichaje de hoy.
+            </p>
           </div>
-          
-          <div className="cierre-manual-contenedor" style={{ background: 'rgba(255,255,255,0.2)', padding: '15px', borderRadius: '8px', width: '100%' }}>
-            <label style={{ display: 'block', marginBottom: '10px' }}>Indica tu hora de salida real del día {ultimoRegistro?.fecha}:</label>
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
-              <input 
-                type="time" 
-                className="input-time-atrasado"
-                value={horaSalidaManual}
-                onChange={(e) => setHoraSalidaManual(e.target.value)}
-                style={{ padding: '8px', borderRadius: '4px', border: 'none' }}
-              />
-              <button 
-                onClick={() => ejecutarFichaje('SALIDA', horaSalidaManual, ultimoRegistro?.fecha)}
-                disabled={procesandoFichaje}
-                className="boton-intratime-pequeno"
-                style={{ background: '#ef4444', color: 'white', border: 'none', padding: '8px 15px', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer' }}
-              >
-                Cerrar y Sincronizar
-              </button>
-            </div>
-          </div>
+
+          <button
+            onClick={() => ejecutarFichaje('SALIDA', true)}
+            disabled={procesandoFichaje}
+            className="boton-intratime-pequeno"
+            style={{ background: '#dc2626', color: 'white', border: 'none', padding: '10px 18px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}
+          >
+            {procesandoFichaje
+              ? '⏳ Cerrando jornada pendiente...'
+              : `🔒 Cerrar jornada del ${ultimoRegistro?.fecha} a las ${cierrePrevisto?.hora || '16:00'}`}
+          </button>
         </div>
       )}
 
@@ -250,9 +249,14 @@ const TimeTrackerOperator = () => {
         </div>
       )}
 
-      {/* INDICADOR GPS */}
-      <div className={`intratime-gps-badge ${gpsStatus.disponible ? 'gps-ok' : 'gps-warn'}`}>
+      {/* INDICADOR GPS Y HORARIO ASIGNADO */}
+      <div className={`intratime-gps-badge ${gpsStatus.disponible ? 'gps-ok' : 'gps-warn'}`} style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
         <span>🛰️ {gpsStatus.mensaje}</span>
+        {horarioAsignado?.tramos?.length > 0 && (
+          <span style={{ fontWeight: '600', color: '#475569' }}>
+            🕒 Tu turno: {horarioAsignado.tramos.map((t) => `${t.inicio}-${t.fin}`).join(' / ')}
+          </span>
+        )}
       </div>
 
       {/* ALERTA DE MENSAJES */}
@@ -357,8 +361,10 @@ const TimeTrackerOperator = () => {
         </div>
       )}
 
-      {/* GESTIÓN DE VACACIONES Y PERMISOS DEL OPERARIO */}
-      <LeaveRequestOperator onSolicitudActualizada={cargarEstado} />
+      {/* GESTIÓN DE VACACIONES Y PERMISOS DEL OPERARIO (oculto temporalmente, código base conservado) */}
+      {MOSTRAR_SOLICITUD_VACACIONES && (
+        <LeaveRequestOperator onSolicitudActualizada={cargarEstado} />
+      )}
 
     </div>
   );
