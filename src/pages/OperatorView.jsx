@@ -123,8 +123,8 @@ const OperatorView = () => {
     e.preventDefault();
     if (!modalMaterialJobId || !textoMaterial.trim()) return;
 
-    try {
-      const res = await addMaterialAlert(modalMaterialJobId, textoMaterial.trim());
+        try {
+      const res = await addMaterialAlert(modalMaterialJobId, textoMaterial.trim(), operarioNombre);
       
       // Actualizar trabajo localmente
       setTrabajos(prev => prev.map(j => j._id === modalMaterialJobId ? res.data : j));
@@ -337,4 +337,4 @@ const OperatorView = () => {
   );
 };
 
-export default OperatorView;
+export default OperatorView;

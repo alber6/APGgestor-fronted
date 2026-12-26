@@ -288,7 +288,7 @@ const OfficeDashboard = () => {
     }
   };
 
-  const handleSubirDocumento = async (e) => {
+    const handleSubirDocumento = async (e) => {
     e.preventDefault();
     if (!nuevoDoc.nombre || !nuevoDoc.url || !modalObra.datos) return;
     try {
@@ -299,6 +299,25 @@ const OfficeDashboard = () => {
       alert("📄 Documento PDF adjuntado correctamente.");
     } catch (err) {
       alert("Error al adjuntar documento.");
+    }
+  };
+
+  const handleUpdateAlerta = async (jobId, requestId, atendida) => {
+    try {
+      const res = await updateMaterialAlert(jobId, requestId, atendida);
+      setTrabajos(prev => prev.map(j => j._id === jobId ? res.data : j));
+    } catch (err) {
+      alert("Error al actualizar la alerta.");
+    }
+  };
+
+  const handleDeleteAlerta = async (jobId, requestId) => {
+    if (!window.confirm("⚠️ ¿Estás seguro de eliminar esta petición de material? Esta acción limpiará el aviso del cuadrante.")) return;
+    try {
+      const res = await deleteMaterialAlert(jobId, requestId);
+      setTrabajos(prev => prev.map(j => j._id === jobId ? res.data : j));
+    } catch (err) {
+      alert("Error al eliminar la alerta.");
     }
   };
 
@@ -500,9 +519,15 @@ const OfficeDashboard = () => {
     o.rol?.toLowerCase().includes(term)
   );
 
-  const todasAlertasMaterial = trabajos.flatMap(t => 
-    (t.alertasMaterial || []).filter(a => !a.atendida).map(a => ({ ...a, jobId: t._id, idTrabajo: t.id_trabajo }))
-  );
+    const todasAlertasMaterial = trabajos.flatMap(t => 
+    (t.alertasMaterial || []).map(a => ({ 
+      ...a, 
+      jobId: t._id, 
+      idTrabajo: t.id_trabajo,
+      tipoInstalacion: t.tipo_instalacion,
+      clienteNombre: t.cliente?.nombre || 'S/N'
+    }))
+  ).sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
 
   if (cargando) return <div style={{ padding: '24px', fontSize: '18px', fontWeight: 'bold' }}>⏳ Cargando datos de APGgestor...</div>;
   if (error) return <div className="alerta-sistema error" style={{ margin: '20px' }}>❌ {error}</div>;
@@ -563,17 +588,51 @@ const OfficeDashboard = () => {
             <h3 style={{ fontSize: '20px', color: '#1e293b' }}>Cuadrante de Instalaciones en Tiempo Real</h3>
           </div>
 
-          {/* Alertas de Material pendientes */}
+                    {/* Alertas de Material pendientes */}
           {todasAlertasMaterial.length > 0 && (
             <div className="panel-alertas-material">
               <div className="panel-alertas-header">
-                🚨 PETICIONES DE MATERIAL DESDE OBRAS ({todasAlertasMaterial.length})
+                🚨 PETICIONES DE MATERIAL DESDE OBRAS ({todasAlertasMaterial.filter(a => !a.atendida).length} pendientes)
               </div>
               <div className="lista-alertas-grid">
                 {todasAlertasMaterial.map((alerta, i) => (
-                  <div key={alerta._id || i} className="tarjeta-alerta-item">
-                    <strong>Obra #{alerta.idTrabajo}</strong>
+                  <div key={alerta._id || i} className={`tarjeta-alerta-item ${alerta.atendida ? 'atendida' : ''}`}>
+                    <div className="alerta-obra-info">
+                      <strong>#{alerta.idTrabajo} - {alerta.tipoInstalacion}</strong>
+                      <span className="alerta-cliente">{alerta.clienteNombre}</span>
+                    </div>
+                    
                     <div className="tarjeta-alerta-texto">📦 "{alerta.texto}"</div>
+                    
+                    <div className="alerta-footer">
+                      <span className="alerta-operario">👤 {alerta.operarioNombre || 'Operario'}</span>
+                      <div className="alerta-acciones">
+                        {!alerta._id ? (
+                          <span className="alerta-legacy-warn">Aviso antiguo: Sólo eliminar</span>
+                        ) : (
+                          <button 
+                            onClick={() => handleUpdateAlerta(alerta.jobId, alerta._id, !alerta.atendida)}
+                            className={`btn-check-alerta ${alerta.atendida ? 'revocar' : ''}`}
+                            title={alerta.atendida ? "Marcar como pendiente" : "Marcar como gestionado"}
+                          >
+                            {alerta.atendida ? '↩️' : '✅'}
+                          </button>
+                        )}
+                        <button 
+                          onClick={() => {
+                            // Si no hay _id (caso antiguo), avisamos que es borrado especial por texto
+                            if (!alerta._id) {
+                              alert("Este es un aviso antiguo. Se recomienda limpiar la lista.");
+                            }
+                            handleDeleteAlerta(alerta.jobId, alerta._id);
+                          }}
+                          className="btn-trash-alerta"
+                          title="Eliminar aviso permanentemente"
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
