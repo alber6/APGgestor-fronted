@@ -53,7 +53,10 @@ export const deleteJob = (id) => API.delete(`/jobs/${id}`);
 // Peticiones de detalle de obra (alertas, documentos, partidas)
 export const addMaterialAlert = (id, texto, operarioNombre) => API.patch(`/jobs/${id}`, { alertaMaterialTexto: texto, alertaOperarioNombre: operarioNombre });
 export const updateMaterialAlert = (jobId, requestId, atendida) => API.patch(`/jobs/${jobId}/material-request/${requestId}`, { atendida });
-export const deleteMaterialAlert = (jobId, requestId) => API.delete(`/jobs/${jobId}/material-request/${requestId}`);
+export const deleteMaterialAlert = (jobId, requestId, texto) => {
+  const url = `/jobs/${jobId}/material-request/${requestId}${texto ? `?texto=${encodeURIComponent(texto)}` : ''}`;
+  return API.delete(url);
+};
 export const addJobDocument = (id, nuevoDocumento) => API.patch(`/jobs/${id}`, { nuevoDocumento });
 export const addJobPartida = (id, nuevaPartida) => API.patch(`/jobs/${id}`, { nuevaPartida });
 export const generateJobDocs = (id) => API.post(`/jobs/${id}/generate-docs`, {}, { responseType: 'blob' });

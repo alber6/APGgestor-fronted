@@ -11,10 +11,12 @@ import {
   updateOperator, 
   deleteOperator,
   addJobDocument,
-  addJobPartida,
+    addJobPartida,
   generateJobDocs,
   generateDeclaracionDoc,
-  generateMemoriaPDF
+  generateMemoriaPDF,
+  updateMaterialAlert,
+  deleteMaterialAlert
 } from '../services/api';
 import CustomerForm from '../components/CustomerForm';
 import CustomerDetails, { formatearDireccion } from '../components/CustomerDetails';
@@ -302,21 +304,23 @@ const OfficeDashboard = () => {
     }
   };
 
-  const handleUpdateAlerta = async (jobId, requestId, atendida) => {
+    const handleUpdateAlerta = async (jobId, requestId, atendida) => {
     try {
       const res = await updateMaterialAlert(jobId, requestId, atendida);
       setTrabajos(prev => prev.map(j => j._id === jobId ? res.data : j));
     } catch (err) {
+      console.error("Error actualizando alerta:", err);
       alert("Error al actualizar la alerta.");
     }
   };
 
-  const handleDeleteAlerta = async (jobId, requestId) => {
+  const handleDeleteAlerta = async (jobId, requestId, texto) => {
     if (!window.confirm("⚠️ ¿Estás seguro de eliminar esta petición de material? Esta acción limpiará el aviso del cuadrante.")) return;
     try {
-      const res = await deleteMaterialAlert(jobId, requestId);
+      const res = await deleteMaterialAlert(jobId, requestId, texto);
       setTrabajos(prev => prev.map(j => j._id === jobId ? res.data : j));
     } catch (err) {
+      console.error("Error eliminando alerta:", err);
       alert("Error al eliminar la alerta.");
     }
   };
@@ -618,14 +622,8 @@ const OfficeDashboard = () => {
                             {alerta.atendida ? '↩️' : '✅'}
                           </button>
                         )}
-                        <button 
-                          onClick={() => {
-                            // Si no hay _id (caso antiguo), avisamos que es borrado especial por texto
-                            if (!alerta._id) {
-                              alert("Este es un aviso antiguo. Se recomienda limpiar la lista.");
-                            }
-                            handleDeleteAlerta(alerta.jobId, alerta._id);
-                          }}
+                                                <button 
+                          onClick={() => handleDeleteAlerta(alerta.jobId, alerta._id, alerta.texto)}
                           className="btn-trash-alerta"
                           title="Eliminar aviso permanentemente"
                         >
