@@ -305,16 +305,25 @@ const OfficeDashboard = () => {
   };
 
     const handleUpdateAlerta = async (jobId, requestId, atendida) => {
-    try {
-      const res = await updateMaterialAlert(jobId, requestId, atendida);
-      setTrabajos(prev => prev.map(j => j._id === jobId ? res.data : j));
-    } catch (err) {
-      console.error("Error actualizando alerta:", err);
-      alert("Error al actualizar la alerta.");
-    }
-  };
+      try {
+        const res = await updateMaterialAlert(jobId, requestId, atendida);
+        setTrabajos(prev => prev.map(j => j._id === jobId ? res.data : j));
+      } catch (err) {
+        console.error("Error actualizando alerta:", err);
+        alert("Error al actualizar la alerta.");
+      }
+    };
 
-  const handleDeleteAlerta = async (jobId, requestId, texto) => {
+    const formatDuration = (decimalHours) => {
+      if (decimalHours === undefined || decimalHours === null || isNaN(decimalHours)) return '0h 00m';
+      const val = parseFloat(decimalHours);
+      const totalMinutes = Math.round(val * 60);
+      const h = Math.floor(totalMinutes / 60);
+      const m = totalMinutes % 60;
+      return `${h}h ${m < 10 ? '0' : ''}${m}m`;
+    };
+
+    const handleDeleteAlerta = async (jobId, requestId, texto) => {
     if (!window.confirm("⚠️ ¿Estás seguro de eliminar esta petición de material? Esta acción limpiará el aviso del cuadrante.")) return;
     try {
       const res = await deleteMaterialAlert(jobId, requestId, texto);

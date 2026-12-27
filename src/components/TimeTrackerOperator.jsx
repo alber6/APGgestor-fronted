@@ -147,14 +147,15 @@ const TimeTrackerOperator = () => {
   };
 
     const formatDuration = (decimalHours) => {
-    if (!decimalHours || isNaN(decimalHours)) return '0h 00m';
-    const totalMinutes = Math.round(parseFloat(decimalHours) * 60);
-    const h = Math.floor(totalMinutes / 60);
-    const m = totalMinutes % 60;
-    return `${h}h ${m < 10 ? '0' : ''}${m}m`;
-  };
+      if (decimalHours === undefined || decimalHours === null || isNaN(decimalHours)) return '0h 00m';
+      const val = parseFloat(decimalHours);
+      const totalMinutes = Math.round(val * 60);
+      const h = Math.floor(totalMinutes / 60);
+      const m = totalMinutes % 60;
+      return `${h}h ${m < 10 ? '0' : ''}${m}m`;
+    };
 
-  const tiempoFormateado = formatDuration(minutosHoy / 60);
+    const tiempoFormateado = formatDuration(minutosHoy / 60);
 
   return (
     <div className="tarjeta-intratime">

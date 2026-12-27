@@ -1,4 +1,4 @@
-import { useState, useContext } from 'react';
+import { useState, useContext, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 // Importamos la función que dispara la petición HTTP al Backend
 import { loginRequest } from '../services/api';
@@ -7,48 +7,62 @@ import { AuthContext } from '../context/AuthContext';
 
 const Login = () => {
   // 1. ESTADOS LOCALES DEL FORMULARIO
-  // Sustituimos el estado 'email' por 'nombre' para alinearlo con el nuevo CSV
   const [nombre, setNombre] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
-
-  // Traemos la función del contexto para almacenar el estado de sesión global
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [loadingMsg, setLoadingMsg] = useState('');
+  
   const { loginAuth } = useContext(AuthContext);
   const navigate = useNavigate();
+  const retryCount = useRef(0);
 
-  // 2. CONTROLADOR DEL ENVÍO DEL FORMULARIO
+  // Función de login con reintento automático para Cold Start (errores 502/503/504)
+  const performLogin = async (credentials) => {
+    try {
+      const response = await loginRequest(credentials);
+      return response;
+    } catch (err) {
+      const status = err.response?.status;
+      // Si el servidor está despertando (Render/Vercel cold start)
+      if ((status === 502 || status === 503 || status === 504 || !status) && retryCount.current < 5) {
+        retryCount.current += 1;
+        setLoadingMsg(`El servidor se está iniciando (intento ${retryCount.current}/5). Por favor, espere...`);
+        // Esperar 3 segundos antes del reintento
+        await new Promise(resolve => setTimeout(resolve, 3500));
+        return performLogin(credentials);
+      }
+      throw err;
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError(null); // Limpiamos alertas visuales de errores previos
+    setError(null);
+    setIsSubmitting(true);
+    setLoadingMsg('Verificando credenciales...');
+    retryCount.current = 0;
 
     try {
-      // ENVIAMOS LOS DATOS MODIFICADOS AL BACKEND
-      // Ahora enviamos el 'nombre' en lugar del correo electrónico
-      const response = await loginRequest({ nombre, password });
+      const response = await performLogin({ nombre, password });
       
-      // Si el Backend da el visto bueno, extraemos la ficha del usuario y su Token
       const { user, token } = response.data;
-
-      // Guardamos la sesión en el estado global del Contexto
       loginAuth(user, token);
-      
-      // PERSISTENCIA LOCAL DE SEGURIDAD
-      // Forzamos el guardado de la ficha del usuario en formato JSON String.
-      // Esto permite que 'OperatorView.jsx' extraiga el nombre real del operario al cambiar de pantalla.
       localStorage.setItem('usuario', JSON.stringify(user));
 
-      // 3. ENRUTADO INTELIGENTE SEGÚN EL ROL DEL CSV
       if (user.rol === 'admin') {
-        navigate('/'); // Si es tu padre o tú, vais directos al Panel de Oficina (Escritorio)
-      } else if (user.rol === 'operario') {
-        navigate('/operario'); // Si es Carlos, Manuel, etc., van directos a la App Móvil
+        navigate('/'); 
+      } else {
+        navigate('/operario');
       }
 
     } catch (err) {
-      // Capturamos cualquier error del servidor (Contraseña mal, usuario no existe, 401, etc.)
       console.error("Error en el proceso de Login:", err);
-      // Mostramos un mensaje amigable en pantalla. Si el backend trae un mensaje lo usa, si no, uno por defecto
-      setError(err.response?.data?.message || 'Nombre o contraseña incorrectos. Inténtalo de nuevo.');
+      const msg = err.response?.data?.message || 'Error de conexión. El servidor podría estar en mantenimiento.';
+      setError(msg);
+      setLoadingMsg('');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -58,30 +72,31 @@ const Login = () => {
         <h2 className="login-titulo">⚡ APGgestor</h2>
         <p className="subtitulo-formulario">Introduce tus credenciales de la empresa</p>
         
-        {/* BANNER DE ERROR DINÁMICO: Solo se dibuja si el estado 'error' tiene texto */}
         {error && (
           <div className="alerta-sistema error">
             {error}
           </div>
         )}
 
-        {/* FORMULARIO DE ACCESO */}
+        {loadingMsg && !error && (
+          <div className="alerta-sistema" style={{ backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe' }}>
+            {loadingMsg}
+          </div>
+        )}
+
         <form onSubmit={handleSubmit}>
-          
-          {/* CAMPO: NOMBRE COMPLETO (Antes era Email) */}
           <div className="campo-formulario">
             <label>Nombre de Usuario:</label>
             <input 
               type="text" 
               placeholder="Ej: Carlos Gómez"
               value={nombre} 
-              // Actualizamos el estado del nombre en tiempo real mientras escriben
               onChange={(e) => setNombre(e.target.value)} 
+              disabled={isSubmitting}
               required 
             />
           </div>
           
-          {/* CAMPO: CONTRASEÑA BÁSICA */}
           <div className="campo-formulario">
             <label>Contraseña:</label>
             <input 
@@ -90,13 +105,13 @@ const Login = () => {
               value={password} 
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="current-password"
+              disabled={isSubmitting}
               required 
             />
           </div>
           
-          {/* BOTÓN DE ACCIÓN */}
-          <button type="submit" className="boton-formulario">
-            Ingresar al Sistema
+          <button type="submit" disabled={isSubmitting} className="boton-formulario">
+            {isSubmitting ? 'Cargando...' : 'Ingresar al Sistema'}
           </button>
         </form>
       </div>
