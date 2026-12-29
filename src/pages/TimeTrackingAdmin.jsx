@@ -39,11 +39,21 @@ const TimeTrackingAdmin = () => {
   const [descargando, setDescargando] = useState(false);
   const [mensaje, setMensaje] = useState(null);
 
-  // Modales
+    // Modales
   const [modalManualAbierto, setModalManualAbierto] = useState(false);
   const [modalEdicionAbierto, setModalEdicionAbierto] = useState(false);
   const [modalAuditAbierto, setModalAuditAbierto] = useState(false);
+  const [modalExcesoAbierto, setModalExcesoAbierto] = useState(false);
   const [registroSeleccionado, setRegistroSeleccionado] = useState(null);
+
+  // Gestión de Excesos
+  const [formExceso, setFormExceso] = useState({
+    recordId: '',
+    estado: 'APROBADA',
+    horasValidadas: 0,
+    motivo: ''
+  });
+
 
   // Formulario Manual
   const [formManual, setFormManual] = useState({
@@ -343,11 +353,49 @@ const TimeTrackingAdmin = () => {
     }
   };
 
-  // ABRIR MODAL DE AUDITORÍA (AUDIT TRAIL)
+    // ABRIR MODAL DE AUDITORÍA (AUDIT TRAIL)
   const verAuditoria = (reg) => {
     setRegistroSeleccionado(reg);
     setModalAuditAbierto(true);
   };
+
+  // ABRIR MODAL DE VALIDACIÓN DE EXCESO
+  const abrirGestionExceso = (dia) => {
+    const regSalida = dia.registros.find((r) => r.tipo === 'SALIDA');
+    if (!regSalida) {
+      alert('No se puede validar el exceso sin un registro de salida.');
+      return;
+    }
+
+    setFormExceso({
+      recordId: regSalida._id,
+      estado: regSalida.estadoExceso || 'APROBADA',
+      horasValidadas: regSalida.horasExcesoValidadas || dia.excesoPendiente || 0,
+      motivo: ''
+    });
+    setRegistroSeleccionado(regSalida);
+    setModalExcesoAbierto(true);
+  };
+
+  const handleGuardarExceso = async (e) => {
+    e.preventDefault();
+    try {
+      await updateTimeRecord(formExceso.recordId, {
+        validarExceso: true, // Flag para el servicio API
+        estado: formExceso.estado,
+        horasValidadas: formExceso.horasValidadas,
+        motivo: formExceso.motivo
+      });
+      setModalExcesoAbierto(false);
+      setMensaje({ tipo: 'exito', texto: '✅ Exceso de jornada gestionado correctamente.' });
+      setTimeout(() => setMensaje(null), 4000);
+      cargarRegistros();
+    } catch (err) {
+      console.error('Error al gestionar exceso:', err);
+      alert(err.response?.data?.message || 'Error al validar el exceso');
+    }
+  };
+
 
   const formatDuration = (decimalHours) => {
     if (decimalHours === undefined || decimalHours === null || isNaN(decimalHours)) return '0h 00m';
@@ -827,7 +875,7 @@ const TimeTrackingAdmin = () => {
                             )}
                           </div>
 
-                          <div className="dia-totales-badges">
+                                                    <div className="dia-totales-badges">
                             <span className="badge-dia-pausa">
                               ☕ Pausa: <strong>{formatMinutesDuration(dia.minutosPausa)}</strong>
                             </span>
@@ -835,11 +883,21 @@ const TimeTrackingAdmin = () => {
                               ⏱️ Total día: <strong>{formatDuration(dia.totalHoras)}</strong>
                             </span>
                             {dia.horasExtra > 0 && (
-                              <span className="badge-dia-extra">
-                                +{formatDuration(dia.horasExtra)} extra
+                              <span className="badge-dia-extra" style={{ backgroundColor: '#f5f3ff', color: '#5b21b6', border: '1px solid #ddd6fe' }}>
+                                ⭐ {formatDuration(dia.horasExtra)} extra validadas
                               </span>
                             )}
+                            {dia.excesoPendiente > 0 && (
+                              <button
+                                onClick={() => abrirGestionExceso(dia)}
+                                className="badge-dia-exceso-pendiente"
+                                title="Click para validar o compensar este exceso de jornada"
+                              >
+                                ⏳ {formatDuration(dia.excesoPendiente)} exceso pendiente
+                              </button>
+                            )}
                             {!empleado.esHuerfano && (
+
                               <button
                                 onClick={() => abrirModalManualConContexto(empleado.usuarioId, dia.fecha)}
                                 className="boton-mini-dia-anadir"
@@ -948,7 +1006,13 @@ const TimeTrackingAdmin = () => {
                                     )
                                   )}
 
-                                  {reg.observaciones && (
+                                                                    {reg.estadoExceso && reg.estadoExceso !== 'PENDIENTE' && (
+                                    <span className={`badge-exceso-status status-${reg.estadoExceso.toLowerCase()}`}>
+                                      {reg.estadoExceso === 'APROBADA' ? '⭐ Extra' : reg.estadoExceso === 'COMPENSADA' ? '🔄 Comp.' : '🚫 Desc.'}
+                                      {reg.horasExcesoValidadas > 0 && ` (${formatDuration(reg.horasExcesoValidadas)})`}
+                                    </span>
+                                  )}
+
                                     <span className="fila-fichaje-obs" title={reg.observaciones}>
                                       💬 {reg.observaciones}
                                     </span>
@@ -1393,7 +1457,79 @@ const TimeTrackingAdmin = () => {
         </div>
       )}
 
+            {/* MODAL 2.5: GESTIÓN DE EXCESO DE JORNADA */}
+      {modalExcesoAbierto && (
+        <div className="modal-overlay" onClick={() => setModalExcesoAbierto(false)}>
+          <div className="modal-contenido" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '480px' }}>
+            <div className="modal-header">
+              <h3>⭐ Gestión de Exceso de Jornada</h3>
+              <button onClick={() => setModalExcesoAbierto(false)} className="boton-cerrar-modal">✖</button>
+            </div>
+
+            <form onSubmit={handleGuardarExceso} className="modal-form-crud">
+              <p style={{ fontSize: '13px', color: '#475569', marginBottom: '15px' }}>
+                Se ha detectado una jornada superior a la teórica. Seleccione cómo tratar este exceso para el cumplimiento legal:
+              </p>
+
+              <label>Tratamiento del Exceso:</label>
+              <select
+                value={formExceso.estado}
+                onChange={(e) => setFormExceso({ ...formExceso, estado: e.target.value })}
+              >
+                <option value="APROBADA">⭐ Aprobar como Horas Extraordinarias</option>
+                <option value="COMPENSADA">🔄 Compensar con tiempo de descanso</option>
+                <option value="DESCARTADA">🚫 Descartar (No computable / Cortesía)</option>
+              </select>
+
+              {(formExceso.estado === 'APROBADA' || formExceso.estado === 'COMPENSADA') && (
+                <div style={{ marginTop: '10px' }}>
+                  <label>Horas a Validar (formato decimal, ej: 0.5 = 30min):</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={formExceso.horasValidadas}
+                    onChange={(e) => setFormExceso({ ...formExceso, horasValidadas: parseFloat(e.target.value) })}
+                    required
+                  />
+                  <small style={{ color: '#64748b' }}>
+                    Calculado: {formatDuration(formExceso.horasValidadas)}
+                  </small>
+                </div>
+              )}
+
+              <div className="caja-alerta-legal" style={{ marginTop: '15px' }}>
+                <label style={{ color: '#1e40af', fontWeight: 'bold' }}>
+                  📝 JUSTIFICACIÓN DE LA VALIDACIÓN:
+                </label>
+                <textarea
+                  rows="3"
+                  placeholder="Ej: Finalización de urgencia en cliente X... / Retraso por tráfico en desplazamiento..."
+                  value={formExceso.motivo}
+                  onChange={(e) => setFormExceso({ ...formExceso, motivo: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div style={{ marginTop: '20px', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setModalExcesoAbierto(false)}
+                  className="boton-accion-secundario"
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="boton-accion-primario">
+                  Confirmar Validación
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* MODAL 3: CONSULTAR HISTORIAL DE AUDITORÍA (AUDIT TRAIL) */}
+
       {modalAuditAbierto && registroSeleccionado && (
         <div className="modal-overlay" onClick={() => setModalAuditAbierto(false)}>
           <div className="modal-contenido" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '600px' }}>
